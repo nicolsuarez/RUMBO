@@ -16,6 +16,7 @@ import 'package:rumbo/features/enrollments/domain/repositories/enrollment_reposi
 import 'package:rumbo/features/enrollments/domain/usecases/enrollment_usecases.dart';
 import 'package:rumbo/features/enrollments/presentation/bloc/enrollments_bloc.dart';
 import 'package:rumbo/features/enrollments/presentation/screens/my_enrollments_screen.dart';
+import 'package:rumbo/features/enrollments/presentation/screens/organizer_requests_screen.dart';
 import 'package:rumbo/features/plans/domain/entities/activity_type.dart';
 import 'package:rumbo/features/plans/domain/entities/plan_entity.dart';
 import 'package:rumbo/features/plans/domain/entities/plan_input.dart';
@@ -134,6 +135,10 @@ class _EnrollmentRows extends Fake implements EnrollmentRepository {
   Future<EnrollmentEntity?> myEnrollmentForPlan(String planId) async =>
       rows[planId];
   @override
+  Future<List<EnrollmentEntity>> pendingRequests(String planId) async => [
+    if (rows[planId]?.status == EnrollmentStatus.pending) rows[planId]!,
+  ];
+  @override
   Future<PlanAvailability> availabilityForPlan(String planId) async {
     if (!rows.containsKey(planId)) throw StateError('UUID inesperado: $planId');
     return const PlanAvailability(occupied: 1, capacity: 3, pendingRequests: 0);
@@ -225,6 +230,138 @@ void main() {
     expect(find.text('No hay mensajes todavía.'), findsOneWidget);
   }
 
+  EnrollmentsBloc loadEnrollments(_EnrollmentRows rows) {
+    final enrollments = EnrollmentsBloc(
+      enrollInPlan: EnrollInPlanUseCase(rows),
+      getMyEnrollments: GetMyEnrollmentsUseCase(rows),
+      cancelEnrollment: CancelEnrollmentUseCase(rows),
+      checkPlanAvailability: CheckPlanAvailabilityUseCase(rows),
+      getMyEnrollmentForPlan: GetMyEnrollmentForPlanUseCase(rows),
+      getPendingRequests: GetPendingRequestsUseCase(rows),
+      resolveEnrollmentRequest: ResolveEnrollmentRequestUseCase(rows),
+    )..add(const EnrollmentsLoadRequested());
+    addTearDown(enrollments.close);
+    return enrollments;
+  }
+
+  for (final membership in [
+    EnrollmentStatus.confirmed,
+    EnrollmentStatus.pending,
+  ]) {
+    testWidgets(
+      'Actualizar Mis planes muestra la cancelación sin cambiar $membership',
+      (tester) async {
+        init();
+        EnrollmentEntity item(PlanStatus status) => EnrollmentEntity(
+          id: 'inscripción-a',
+          planId: a,
+          userId: 'member',
+          status: membership,
+          planStatus: status,
+          planTitle: 'Salida A',
+          planDistanceKm: 5,
+          enrolledAt: DateTime(2025),
+        );
+        final rows = _EnrollmentRows({
+          a: item(PlanStatus.published),
+          b: EnrollmentEntity(
+            id: 'inscripción-b',
+            planId: b,
+            userId: 'member',
+            status: EnrollmentStatus.cancelled,
+            planStatus: PlanStatus.published,
+            planTitle: 'Salida B',
+            enrolledAt: DateTime(2025),
+          ),
+        });
+        final enrollments = loadEnrollments(rows);
+        final confirmed = membership == EnrollmentStatus.confirmed;
+        final action = find.text(
+          confirmed ? 'Cancelar inscripción' : 'Retirar solicitud',
+        );
+        await tester.pumpWidget(
+          screen(
+            Scaffold(body: MyEnrollmentsScreen(onExplore: () {})),
+            enrollments,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Plan cancelado'), findsNothing);
+        expect(action, findsOneWidget);
+        expect(
+          find.text('Consultar recorrido'),
+          confirmed ? findsOneWidget : findsNothing,
+        );
+        expect(find.text('Inscripción cancelada'), findsOneWidget);
+
+        rows.rows[a] = item(PlanStatus.cancelled);
+        repo.rows[a] = plan(a, status: PlanStatus.cancelled, future: true);
+        await tester.tap(find.text('Actualizar'));
+        await tester.pumpAndSettle();
+        expect(find.text('Plan cancelado'), findsOneWidget);
+        expect(
+          find.text(
+            confirmed
+                ? 'Inscripción: confirmada (historial)'
+                : 'Inscripción: pendiente (historial)',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Inscripción cancelada'), findsOneWidget);
+        expect(action, findsNothing);
+        expect(find.text('Consultar recorrido'), findsNothing);
+        await tester.tap(find.text('Salida A'));
+        await tester.pumpAndSettle();
+        expect(find.text('Plan cancelado'), findsOneWidget);
+        expect(
+          tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+          isNull,
+        );
+        expect(find.textContaining('cupos disponibles'), findsNothing);
+        expect(find.text('Quiénes van'), findsNothing);
+        expect(action, findsNothing);
+        expect(
+          find.text('Abrir chat del grupo'),
+          confirmed ? findsOneWidget : findsNothing,
+        );
+      },
+    );
+  }
+
+  testWidgets(
+    'solicitudes: refrescar después de la cancelación conserva la fila y retira las acciones',
+    (tester) async {
+      init();
+      EnrollmentEntity request(PlanStatus status) => EnrollmentEntity(
+        id: 'inscripción',
+        userId: 'participante',
+        planId: a,
+        status: EnrollmentStatus.pending,
+        enrolledAt: DateTime(2025),
+        planStatus: status,
+      );
+      final rows = _EnrollmentRows({a: request(PlanStatus.published)});
+      await tester.pumpWidget(
+        screen(
+          OrganizerRequestsScreen(plan: plan(a, future: true)),
+          loadEnrollments(rows),
+          userId: 'owner',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Aprobar'), findsOneWidget);
+      rows.rows[a] = request(PlanStatus.cancelled);
+      await tester.tap(find.text('Actualizar solicitudes'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Solicitud pendiente (historial)'),
+        findsOneWidget,
+      );
+      expect(find.text('Aprobar'), findsNothing);
+      expect(find.text('Rechazar'), findsNothing);
+    },
+  );
+
   for (final (status, otherMembership) in [
     (PlanStatus.published, EnrollmentStatus.pending),
     (PlanStatus.cancelled, EnrollmentStatus.cancelled),
@@ -243,18 +380,13 @@ void main() {
               status: id == a ? EnrollmentStatus.confirmed : otherMembership,
               enrolledAt: DateTime(2025),
               planTitle: 'Inscripción $id',
+              planStatus: status,
+              existingRouteId: id == a && status == PlanStatus.cancelled
+                  ? 'recorrido-anterior'
+                  : null,
             ),
         });
-        final enrollments = EnrollmentsBloc(
-          enrollInPlan: EnrollInPlanUseCase(rows),
-          getMyEnrollments: GetMyEnrollmentsUseCase(rows),
-          cancelEnrollment: CancelEnrollmentUseCase(rows),
-          checkPlanAvailability: CheckPlanAvailabilityUseCase(rows),
-          getMyEnrollmentForPlan: GetMyEnrollmentForPlanUseCase(rows),
-          getPendingRequests: GetPendingRequestsUseCase(rows),
-          resolveEnrollmentRequest: ResolveEnrollmentRequestUseCase(rows),
-        )..add(const EnrollmentsLoadRequested());
-        addTearDown(enrollments.close);
+        final enrollments = loadEnrollments(rows);
         repo.rows[a] = plan(a, status: status, title: 'Ruta A');
         repo.rows[b] = plan(b, status: status, title: 'Ruta B');
         await tester.pumpWidget(
@@ -266,6 +398,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(bloc.state.published, isEmpty);
         expect(bloc.state.mine, isEmpty);
+        if (status == PlanStatus.cancelled) {
+          expect(find.text('Consultar recorrido'), findsOneWidget);
+        }
         await tester.tap(find.text('Inscripción $a'));
         await tester.pumpAndSettle();
         expect(find.text('Ruta A'), findsOneWidget);

@@ -172,6 +172,7 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
     EnrollmentsState? enrollments,
   }) {
     final title = real?.title ?? legacy!.titulo;
+    final cancelled = real?.status == PlanStatus.cancelled;
     final place = real?.place ?? legacy!.lugar;
     final description = real?.description ?? legacy!.descripcion;
     final difficulty = real == null
@@ -315,7 +316,7 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                     child: Column(
                       children: [
                         _infoRow(Icons.event_outlined, 'Fecha y hora', date),
-                        if (real != null && real.mode != null)
+                        if (real != null && real.mode != null && !cancelled)
                           _infoRow(
                             Icons.lock_outline,
                             'Modalidad',
@@ -354,54 +355,67 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                   ],
                   if (real != null)
                     _buildChatAccess(context, real, enrollments),
-                  const SectionTitle('Quiénes van'),
-                  real == null
-                      ? _legacyParticipants(legacy!)
-                      : Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Cupos ocupados: '
-                                  '${enrollments?.availabilityByPlan[real.id]?.occupied.toString() ?? '...'} '
-                                  '/ ${real.maxParticipants?.toString() ?? 'Por definir'}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
+                  if (cancelled)
+                    const Card(
+                      child: ListTile(
+                        title: Text('El organizador canceló esta actividad.'),
+                        subtitle: Text(
+                          'Las inscripciones se conservan como historial.',
+                        ),
+                      ),
+                    )
+                  else ...[
+                    const SectionTitle('Quiénes van'),
+                    real == null
+                        ? _legacyParticipants(legacy!)
+                        : Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Cupos ocupados: '
+                                    '${enrollments?.availabilityByPlan[real.id]?.occupied.toString() ?? '...'} '
+                                    '/ ${real.maxParticipants?.toString() ?? 'Por definir'}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  enrollments?.availabilityByPlan[real.id] ==
-                                          null
-                                      ? 'Consultando disponibilidad...'
-                                      : '${enrollments!.availabilityByPlan[real.id]!.remaining} cupos disponibles',
-                                  style: const TextStyle(
-                                    color: RumboColors.musgo,
-                                  ),
-                                ),
-                                if (enrollments?.ownByPlan[real.id]?.isActive ==
-                                    true) ...[
                                   const SizedBox(height: 8),
                                   Text(
-                                    enrollments!.ownByPlan[real.id]!.status ==
-                                            EnrollmentStatus.pending
-                                        ? 'Tu solicitud está pendiente de aprobación.'
-                                        : 'Tu inscripción está confirmada.',
+                                    enrollments?.availabilityByPlan[real.id] ==
+                                            null
+                                        ? 'Consultando disponibilidad...'
+                                        : '${enrollments!.availabilityByPlan[real.id]!.remaining} cupos disponibles',
+                                    style: const TextStyle(
+                                      color: RumboColors.musgo,
+                                    ),
                                   ),
+                                  if (enrollments
+                                          ?.ownByPlan[real.id]
+                                          ?.isActive ==
+                                      true) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      enrollments!.ownByPlan[real.id]!.status ==
+                                              EnrollmentStatus.pending
+                                          ? 'Tu solicitud está pendiente de aprobación.'
+                                          : 'Tu inscripción está confirmada.',
+                                    ),
+                                  ],
+                                  if (real.minParticipants != null) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Mínimo para realizar la actividad: '
+                                      '${real.minParticipants} personas.',
+                                    ),
+                                  ],
                                 ],
-                                if (real.minParticipants != null) ...[
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    'Mínimo para realizar la actividad: '
-                                    '${real.minParticipants} personas.',
-                                  ),
-                                ],
-                              ],
+                              ),
                             ),
                           ),
-                        ),
+                  ],
                 ],
               ),
             ),
@@ -621,6 +635,8 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                             : 'Unirme al plan'
                       : canEditReal
                       ? 'Editar plan'
+                      : real?.status == PlanStatus.cancelled
+                      ? 'Plan cancelado'
                       : isBusy
                       ? 'Procesando...'
                       : enrollment?.status == EnrollmentStatus.pending

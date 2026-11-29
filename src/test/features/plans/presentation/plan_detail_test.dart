@@ -3,10 +3,19 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rumbo/core/di/injection_container.dart';
 import 'package:rumbo/features/auth/domain/entities/rumbo_user.dart';
 import 'package:rumbo/features/auth/presentation/bloc/auth/auth_bloc.dart';
+import 'package:rumbo/features/chat/domain/entities/message_entity.dart';
+import 'package:rumbo/features/chat/domain/repositories/chat_repository.dart';
+import 'package:rumbo/features/chat/domain/usecases/chat_usecases.dart';
+import 'package:rumbo/features/chat/presentation/bloc/chat_bloc.dart';
+import 'package:rumbo/features/chat/presentation/screens/chat_screen.dart';
 import 'package:rumbo/features/enrollments/domain/entities/enrollment_entity.dart';
+import 'package:rumbo/features/enrollments/domain/repositories/enrollment_repository.dart';
+import 'package:rumbo/features/enrollments/domain/usecases/enrollment_usecases.dart';
 import 'package:rumbo/features/enrollments/presentation/bloc/enrollments_bloc.dart';
+import 'package:rumbo/features/enrollments/presentation/screens/my_enrollments_screen.dart';
 import 'package:rumbo/features/plans/domain/entities/activity_type.dart';
 import 'package:rumbo/features/plans/domain/entities/plan_entity.dart';
 import 'package:rumbo/features/plans/domain/entities/plan_input.dart';
@@ -70,16 +79,18 @@ class _Repo extends Fake implements PlanRepository {
 class _Images extends Fake implements PlanImageRepository {}
 
 class _Auth extends Fake implements AuthBloc {
+  _Auth(this.userId);
+  final String userId;
   @override
   AuthState get state => AuthAuthenticated(
     RumboUser(
-      id: 'member',
+      id: userId,
       name: 'Prueba',
       email: 'prueba@example.test',
       phone: '',
       username: 'prueba',
       birthDate: DateTime(1990),
-      role: 'participante',
+      role: userId == 'owner' ? 'organizador' : 'participante',
       interests: const [],
     ),
   );
@@ -114,6 +125,38 @@ class _Enrollments extends Fake implements EnrollmentsBloc {
   Stream<EnrollmentsState> get stream => const Stream.empty();
 }
 
+class _EnrollmentRows extends Fake implements EnrollmentRepository {
+  _EnrollmentRows(this.rows);
+  final Map<String, EnrollmentEntity> rows;
+  @override
+  Future<List<EnrollmentEntity>> myEnrollments() async => rows.values.toList();
+  @override
+  Future<EnrollmentEntity?> myEnrollmentForPlan(String planId) async =>
+      rows[planId];
+  @override
+  Future<PlanAvailability> availabilityForPlan(String planId) async {
+    if (!rows.containsKey(planId)) throw StateError('UUID inesperado: $planId');
+    return const PlanAvailability(occupied: 1, capacity: 3, pendingRequests: 0);
+  }
+}
+
+class _ChatReads extends Fake implements ChatRepository {
+  _ChatReads(this.allowedId);
+  final String allowedId;
+  final checks = <String>[];
+  @override
+  Future<bool> canAccessChat(String planId) async {
+    checks.add(planId);
+    return planId == allowedId;
+  }
+
+  @override
+  Future<List<MessageEntity>> getMessages(String planId) async {
+    if (planId != allowedId) throw StateError('Conversación incorrecta');
+    return [];
+  }
+}
+
 void main() {
   late _Repo repo;
   late PlansBloc bloc;
@@ -143,13 +186,122 @@ void main() {
     return result;
   }
 
-  Widget screen(Widget child, _Enrollments enrollments) => MultiBlocProvider(
+  Widget screen(
+    Widget child,
+    EnrollmentsBloc enrollments, {
+    String userId = 'member',
+  }) => MultiBlocProvider(
     providers: [
       BlocProvider<PlansBloc>.value(value: bloc),
-      BlocProvider<AuthBloc>.value(value: _Auth()),
+      BlocProvider<AuthBloc>.value(value: _Auth(userId)),
       BlocProvider<EnrollmentsBloc>.value(value: enrollments),
     ],
     child: MaterialApp(home: child),
+  );
+
+  Future<void> verifyChat(
+    WidgetTester tester,
+    String planId,
+    String userId,
+  ) async {
+    final chat = _ChatReads(planId);
+    locator.registerFactory<ChatBloc>(
+      () => ChatBloc(
+        canAccessChat: CanAccessChat(chat),
+        getMessages: GetMessages(chat),
+        sendMessage: SendMessage(chat),
+      ),
+    );
+    addTearDown(() => locator.unregister<ChatBloc>());
+    final open = find.text('Abrir chat del grupo');
+    await tester.ensureVisible(open);
+    await tester.pumpAndSettle();
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    final page = tester.widget<ChatScreen>(find.byType(ChatScreen));
+    expect(page.planId, planId);
+    expect(page.currentUserId, userId);
+    expect(chat.checks, [planId]);
+    expect(find.text('No hay mensajes todavía.'), findsOneWidget);
+  }
+
+  for (final (status, otherMembership) in [
+    (PlanStatus.published, EnrollmentStatus.pending),
+    (PlanStatus.cancelled, EnrollmentStatus.cancelled),
+    (PlanStatus.finished, EnrollmentStatus.rejected),
+  ]) {
+    testWidgets(
+      'Mis planes → detalle $status → chat confirmado; la inscripción $otherMembership de otro plan no da acceso',
+      (tester) async {
+        init();
+        final rows = _EnrollmentRows({
+          for (final id in [a, b])
+            id: EnrollmentEntity(
+              id: 'inscripción-$id',
+              userId: 'member',
+              planId: id,
+              status: id == a ? EnrollmentStatus.confirmed : otherMembership,
+              enrolledAt: DateTime(2025),
+              planTitle: 'Inscripción $id',
+            ),
+        });
+        final enrollments = EnrollmentsBloc(
+          enrollInPlan: EnrollInPlanUseCase(rows),
+          getMyEnrollments: GetMyEnrollmentsUseCase(rows),
+          cancelEnrollment: CancelEnrollmentUseCase(rows),
+          checkPlanAvailability: CheckPlanAvailabilityUseCase(rows),
+          getMyEnrollmentForPlan: GetMyEnrollmentForPlanUseCase(rows),
+          getPendingRequests: GetPendingRequestsUseCase(rows),
+          resolveEnrollmentRequest: ResolveEnrollmentRequestUseCase(rows),
+        )..add(const EnrollmentsLoadRequested());
+        addTearDown(enrollments.close);
+        repo.rows[a] = plan(a, status: status, title: 'Ruta A');
+        repo.rows[b] = plan(b, status: status, title: 'Ruta B');
+        await tester.pumpWidget(
+          screen(
+            Scaffold(body: MyEnrollmentsScreen(onExplore: () {})),
+            enrollments,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(bloc.state.published, isEmpty);
+        expect(bloc.state.mine, isEmpty);
+        await tester.tap(find.text('Inscripción $a'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ruta A'), findsOneWidget);
+        expect(enrollments.state.ownByPlan[a], same(rows.rows[a]));
+        expect(enrollments.state.availabilityByPlan[a]?.capacity, 3);
+        await verifyChat(tester, a, 'member');
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Mis planes'), findsOneWidget);
+        await tester.tap(find.text('Inscripción $b'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ruta B'), findsOneWidget);
+        expect(find.text('Ruta A'), findsNothing);
+        expect(enrollments.state.ownByPlan[b]?.status, otherMembership);
+        expect(find.text('Abrir chat del grupo'), findsNothing);
+      },
+    );
+  }
+
+  testWidgets(
+    'el propietario sin inscripción accede al chat de su plan finalizado',
+    (tester) async {
+      init();
+      repo.rows[a] = plan(a, status: PlanStatus.finished);
+      await tester.pumpWidget(
+        screen(
+          const PlanDetailScreen.byId(planId: a),
+          _Enrollments(),
+          userId: 'owner',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await verifyChat(tester, a, 'owner');
+    },
   );
 
   testWidgets(

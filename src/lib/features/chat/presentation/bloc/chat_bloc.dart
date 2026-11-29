@@ -1,3 +1,4 @@
+// ignore_for_file: prefer_initializing_formals
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../domain/usecases/chat_usecases.dart';
@@ -13,10 +14,13 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
   bool _busy = false;
 
   ChatBloc({
-    required this._canAccessChat,
-    required this._getMessages,
-    required this._sendMessage,
-  }) : super(const ChatInitial()) {
+    required CanAccessChat canAccessChat,
+    required GetMessages getMessages,
+    required SendMessage sendMessage,
+  }) : _canAccessChat = canAccessChat,
+       _getMessages = getMessages,
+       _sendMessage = sendMessage,
+       super(const ChatInitial()) {
     on<ChatOpened>(_onOpened);
     on<ChatRefreshed>(_onRefreshed);
     on<ChatMessageSent>(_onMessageSent);

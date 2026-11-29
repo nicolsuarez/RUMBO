@@ -21,6 +21,7 @@ Future<void> main() async {
   registerAuthDependencies(supabase);
   registerRoutesDependencies(supabase);
   registerSafetyDependencies(supabase);
+  registerChatDependencies(supabase);
 
   runApp(const RumboApp());
 }

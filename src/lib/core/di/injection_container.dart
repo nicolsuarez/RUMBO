@@ -1,3 +1,9 @@
+import '../../features/chat/data/datasources/supabase_chat_data_source.dart';
+import '../../features/chat/data/repositories/supabase_chat_repository.dart';
+import '../../features/chat/domain/repositories/chat_repository.dart';
+import '../../features/chat/domain/usecases/chat_usecases.dart';
+import '../../features/chat/presentation/bloc/chat_bloc.dart';
+
 import 'package:get_it/get_it.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -34,7 +40,6 @@ import '../../features/routes/domain/repositories/route_repository.dart';
 import '../../features/routes/domain/usecases/route_usecases.dart';
 import '../../features/routes/presentation/bloc/routes_bloc.dart';
 
-
 // SAFETY - CONTACTOS DE EMERGENCIA
 import '../../features/safety/data/datasources/supabase_emergency_contact_data_source.dart';
 import '../../features/safety/data/repositories/emergency_contact_repository_impl.dart';
@@ -61,9 +66,7 @@ void registerAuthDependencies(SupabaseClient client) {
   );
 
   locator.registerLazySingleton<AuthRepository>(
-    () => SupabaseAuthRepository(
-      locator<SupabaseAuthDataSource>(),
-    ),
+    () => SupabaseAuthRepository(locator<SupabaseAuthDataSource>()),
   );
 
   locator.registerLazySingleton(
@@ -82,13 +85,9 @@ void registerAuthDependencies(SupabaseClient client) {
     () => SignOutUseCase(locator<AuthRepository>()),
   );
 
-  locator.registerLazySingleton(
-    () => SignInUseCase(locator<AuthRepository>()),
-  );
+  locator.registerLazySingleton(() => SignInUseCase(locator<AuthRepository>()));
 
-  locator.registerLazySingleton(
-    () => SignUpUseCase(locator<AuthRepository>()),
-  );
+  locator.registerLazySingleton(() => SignUpUseCase(locator<AuthRepository>()));
 
   locator.registerLazySingleton(
     () => CheckUsernameAvailabilityUseCase(locator<AuthRepository>()),
@@ -103,11 +102,7 @@ void registerAuthDependencies(SupabaseClient client) {
     ),
   );
 
-  locator.registerFactory(
-    () => LoginBloc(
-      signIn: locator<SignInUseCase>(),
-    ),
-  );
+  locator.registerFactory(() => LoginBloc(signIn: locator<SignInUseCase>()));
 
   locator.registerFactory(
     () => RegisterBloc(
@@ -134,9 +129,7 @@ void registerPlansDependencies(SupabaseClient client) {
   );
 
   locator.registerLazySingleton<PlanImageRepository>(
-    () => SupabasePlanImageRepository(
-      locator<SupabasePlanImageDataSource>(),
-    ),
+    () => SupabasePlanImageRepository(locator<SupabasePlanImageDataSource>()),
   );
 
   locator.registerLazySingleton<PlanRepository>(
@@ -214,9 +207,7 @@ void registerEnrollmentsDependencies(SupabaseClient client) {
   );
 
   locator.registerLazySingleton<EnrollmentRepository>(
-    () => SupabaseEnrollmentRepository(
-      locator<SupabaseEnrollmentDataSource>(),
-    ),
+    () => SupabaseEnrollmentRepository(locator<SupabaseEnrollmentDataSource>()),
   );
 
   locator.registerLazySingleton(
@@ -273,9 +264,7 @@ void registerRoutesDependencies(SupabaseClient client) {
   );
 
   locator.registerLazySingleton<RouteRepository>(
-    () => SupabaseRouteRepository(
-      locator<SupabaseRouteDataSource>(),
-    ),
+    () => SupabaseRouteRepository(locator<SupabaseRouteDataSource>()),
   );
 
   locator.registerLazySingleton(
@@ -328,9 +317,7 @@ void registerSafetyDependencies(SupabaseClient client) {
 
   // DataSource
   locator.registerLazySingleton<SupabaseEmergencyContactDataSource>(
-    () => SupabaseEmergencyContactDataSource(
-      locator<SupabaseClient>(),
-    ),
+    () => SupabaseEmergencyContactDataSource(locator<SupabaseClient>()),
   );
 
   // Repository
@@ -342,27 +329,19 @@ void registerSafetyDependencies(SupabaseClient client) {
 
   // Use cases
   locator.registerLazySingleton(
-    () => GetEmergencyContacts(
-      locator<EmergencyContactRepository>(),
-    ),
+    () => GetEmergencyContacts(locator<EmergencyContactRepository>()),
   );
 
   locator.registerLazySingleton(
-    () => CreateEmergencyContact(
-      locator<EmergencyContactRepository>(),
-    ),
+    () => CreateEmergencyContact(locator<EmergencyContactRepository>()),
   );
 
   locator.registerLazySingleton(
-    () => UpdateEmergencyContact(
-      locator<EmergencyContactRepository>(),
-    ),
+    () => UpdateEmergencyContact(locator<EmergencyContactRepository>()),
   );
 
   locator.registerLazySingleton(
-    () => DeleteEmergencyContact(
-      locator<EmergencyContactRepository>(),
-    ),
+    () => DeleteEmergencyContact(locator<EmergencyContactRepository>()),
   );
 
   // BLoC
@@ -372,6 +351,43 @@ void registerSafetyDependencies(SupabaseClient client) {
       createEmergencyContact: locator<CreateEmergencyContact>(),
       updateEmergencyContact: locator<UpdateEmergencyContact>(),
       deleteEmergencyContact: locator<DeleteEmergencyContact>(),
+    ),
+  );
+}
+
+/// Registra las dependencias del modulo Chat.
+void registerChatDependencies(SupabaseClient client) {
+  if (locator.isRegistered<ChatRepository>()) return;
+
+  if (!locator.isRegistered<SupabaseClient>()) {
+    locator.registerSingleton<SupabaseClient>(client);
+  }
+
+  locator.registerLazySingleton<SupabaseChatDataSource>(
+    () => SupabaseChatDataSource(locator<SupabaseClient>()),
+  );
+
+  locator.registerLazySingleton<ChatRepository>(
+    () => SupabaseChatRepository(locator<SupabaseChatDataSource>()),
+  );
+
+  locator.registerLazySingleton<CanAccessChat>(
+    () => CanAccessChat(locator<ChatRepository>()),
+  );
+
+  locator.registerLazySingleton<GetMessages>(
+    () => GetMessages(locator<ChatRepository>()),
+  );
+
+  locator.registerLazySingleton<SendMessage>(
+    () => SendMessage(locator<ChatRepository>()),
+  );
+
+  locator.registerFactory<ChatBloc>(
+    () => ChatBloc(
+      canAccessChat: locator<CanAccessChat>(),
+      getMessages: locator<GetMessages>(),
+      sendMessage: locator<SendMessage>(),
     ),
   );
 }

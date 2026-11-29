@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../../core/di/injection_container.dart';
+import '../../../chat/presentation/bloc/chat_bloc.dart';
+import '../../../chat/presentation/screens/chat_screen.dart';
 
 import '../../../auth/presentation/bloc/auth/auth_bloc.dart';
 import '../../../enrollments/domain/entities/enrollment_entity.dart';
@@ -310,6 +313,8 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                         ),
                       ),
                   ],
+                  if (real != null)
+                    _buildChatAccess(context, real, enrollments),
                   const SectionTitle('Quiénes van'),
                   real == null
                       ? _legacyParticipants(legacy!)
@@ -323,19 +328,26 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                                   'Cupos ocupados: '
                                   '${enrollments?.availabilityByPlan[real.id]?.occupied.toString() ?? '...'} '
                                   '/ ${real.maxParticipants?.toString() ?? 'Por definir'}',
-                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  enrollments?.availabilityByPlan[real.id] == null
+                                  enrollments?.availabilityByPlan[real.id] ==
+                                          null
                                       ? 'Consultando disponibilidad...'
                                       : '${enrollments!.availabilityByPlan[real.id]!.remaining} cupos disponibles',
-                                  style: const TextStyle(color: RumboColors.musgo),
+                                  style: const TextStyle(
+                                    color: RumboColors.musgo,
+                                  ),
                                 ),
-                                if (enrollments?.ownByPlan[real.id]?.isActive == true) ...[
+                                if (enrollments?.ownByPlan[real.id]?.isActive ==
+                                    true) ...[
                                   const SizedBox(height: 8),
                                   Text(
-                                    enrollments!.ownByPlan[real.id]!.status == EnrollmentStatus.pending
+                                    enrollments!.ownByPlan[real.id]!.status ==
+                                            EnrollmentStatus.pending
                                         ? 'Tu solicitud está pendiente de aprobación.'
                                         : 'Tu inscripción está confirmada.',
                                   ),
@@ -372,6 +384,54 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
               label: const Text('Iniciar ruta'),
             )
           : null,
+    );
+  }
+
+  Widget _buildChatAccess(
+    BuildContext context,
+    PlanEntity plan,
+    EnrollmentsState? enrollments,
+  ) {
+    final authState = context.watch<AuthBloc>().state;
+
+    if (authState is! AuthAuthenticated) {
+      return const SizedBox.shrink();
+    }
+
+    final userId = authState.user.id;
+
+    final isOwner = plan.organizerId == userId;
+
+    final isConfirmed =
+        enrollments?.ownByPlan[plan.id]?.status == EnrollmentStatus.confirmed;
+
+    if (!isOwner && !isConfirmed) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionTitle('Chat del grupo'),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.chat_bubble_outline),
+          label: const Text('Abrir chat del grupo'),
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => BlocProvider<ChatBloc>(
+                  create: (_) => locator<ChatBloc>(),
+                  child: ChatScreen.forPlan(
+                    planId: plan.id,
+                    currentUserId: userId,
+                    planTitle: plan.title,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 
@@ -423,9 +483,12 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
     EnrollmentsState? enrollments,
   }) {
     final enrollment = real == null ? null : enrollments?.ownByPlan[real.id];
-    final availability = real == null ? null : enrollments?.availabilityByPlan[real.id];
+    final availability = real == null
+        ? null
+        : enrollments?.availabilityByPlan[real.id];
     final authState = context.read<AuthBloc>().state;
-    final ownsReal = real != null &&
+    final ownsReal =
+        real != null &&
         (widget.organizerOwnPlan ||
             (authState is AuthAuthenticated &&
                 authState.user.id == real.organizerId));
@@ -487,8 +550,11 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                           ),
                         ),
                       )
-                    : real == null || real.status != PlanStatus.published ||
-                      ownsReal || isBusy || availability == null
+                    : real == null ||
+                          real.status != PlanStatus.published ||
+                          ownsReal ||
+                          isBusy ||
+                          availability == null
                     ? null
                     : enrollment?.isActive == true
                     ? () => _cancelRealEnrollment(real)

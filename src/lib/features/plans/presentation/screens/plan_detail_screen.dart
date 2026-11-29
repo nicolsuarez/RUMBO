@@ -23,10 +23,8 @@ import 'plan_editor_page.dart';
 
 /// Detalle visual único de RUMBO.
 ///
-/// [PlanDetailScreen.fromEntity] es la entrada definitiva para planes reales.
-/// El constructor legado sigue disponible solo por compatibilidad con
-/// simulaciones de Chat y Routes (Sprint 3). La navegación real del
-/// participante usa el constructor fromEntity y EnrollmentsBloc.
+/// [PlanDetailScreen.byId] y [PlanDetailScreen.fromEntity] consultan el mismo
+/// detalle por UUID. El constructor legado conserva el flujo de la maqueta.
 class PlanDetailScreen extends StatefulWidget {
   const PlanDetailScreen({
     super.key,
@@ -37,6 +35,7 @@ class PlanDetailScreen extends StatefulWidget {
     required VoidCallback onOpenChat,
     this.onStartRoute,
   }) : _legacyPlan = plan,
+       _id = null,
        _realPlan = null,
        _onJoinToggle = onJoinToggle,
        _onOpenChat = onOpenChat;
@@ -46,6 +45,19 @@ class PlanDetailScreen extends StatefulWidget {
     required PlanEntity plan,
     this.organizerOwnPlan = false,
   }) : _realPlan = plan,
+       _id = null,
+       _legacyPlan = null,
+       joined = false,
+       _onJoinToggle = null,
+       _onOpenChat = null,
+       onStartRoute = null;
+
+  const PlanDetailScreen.byId({
+    super.key,
+    required String planId,
+    this.organizerOwnPlan = false,
+  }) : _id = planId,
+       _realPlan = null,
        _legacyPlan = null,
        joined = false,
        _onJoinToggle = null,
@@ -54,6 +66,8 @@ class PlanDetailScreen extends StatefulWidget {
 
   final Plan? _legacyPlan;
   final PlanEntity? _realPlan;
+  final String? _id;
+  String? get _planId => _id ?? _realPlan?.id;
   final bool organizerOwnPlan;
   final bool joined;
   final bool Function()? _onJoinToggle;
@@ -66,21 +80,27 @@ class PlanDetailScreen extends StatefulWidget {
 
 class _PlanDetailScreenState extends State<PlanDetailScreen> {
   late bool _joined;
+  PlanDetailState? _detailBeforeRequest;
 
   @override
   void initState() {
     super.initState();
     _joined = widget.joined;
-    if (widget._realPlan != null) {
-      context.read<EnrollmentsBloc>().add(
-        EnrollmentsPlanRequested(widget._realPlan!.id),
-      );
-    }
+    _requestDetail();
+  }
+
+  void _requestDetail() {
+    final id = widget._planId;
+    if (id == null) return;
+    final bloc = context.read<PlansBloc>();
+    _detailBeforeRequest = bloc.state.detail;
+    bloc.add(PlansDetailRequested(id));
   }
 
   @override
   void didUpdateWidget(covariant PlanDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget._planId != widget._planId) _requestDetail();
     if (oldWidget.joined != widget.joined) {
       _joined = widget.joined;
     }
@@ -88,22 +108,41 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final original = widget._realPlan;
-    if (original == null) {
+    final id = widget._planId;
+    if (id == null) {
       // El flujo temporal de Mis planes no necesita PlansBloc.
       return _detail(context, real: null, legacy: widget._legacyPlan!);
     }
 
-    // Si se editó o canceló un plan propio, reflejar el dato actualizado.
-    return BlocBuilder<PlansBloc, PlansState>(
+    return BlocConsumer<PlansBloc, PlansState>(
+      listenWhen: (previous, current) =>
+          previous.detail != current.detail && current.detail?.plan?.id == id,
+      listener: (context, _) =>
+          context.read<EnrollmentsBloc>().add(EnrollmentsPlanRequested(id)),
       builder: (context, state) {
-        final candidates = [...state.mine, ...state.published];
-        var current = original;
-        for (final candidate in candidates) {
-          if (candidate.id == original.id) {
-            current = candidate;
-            break;
-          }
+        final detail =
+            state.detail?.id == id && state.detail != _detailBeforeRequest
+            ? state.detail
+            : null;
+        final current = detail?.plan;
+        if (current == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Detalle del plan')),
+            body: Center(
+              child: detail?.error == null
+                  ? const CircularProgressIndicator()
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('No se pudo consultar este plan.'),
+                        TextButton(
+                          onPressed: _requestDetail,
+                          child: const Text('Reintentar'),
+                        ),
+                      ],
+                    ),
+            ),
+          );
         }
         String? activityName;
         for (final activity in state.activities) {
@@ -493,6 +532,7 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
             (authState is AuthAuthenticated &&
                 authState.user.id == real.organizerId));
     final isBusy = real != null && enrollments?.busyPlanId == real.id;
+    final hasFutureStart = real?.startsAt?.isAfter(DateTime.now()) == true;
     final canEditReal =
         real != null &&
         ownsReal &&
@@ -558,11 +598,18 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                     ? null
                     : enrollment?.isActive == true
                     ? () => _cancelRealEnrollment(real)
-                    : availability.isFull
+                    : !hasFutureStart || availability.isFull
                     ? null
-                    : () => context.read<EnrollmentsBloc>().add(
-                        EnrollmentsJoinRequested(real.id),
-                      ),
+                    : () {
+                        // La fecha puede haber pasado con el detalle abierto.
+                        if (!real.startsAt!.isAfter(DateTime.now())) {
+                          setState(() {});
+                          return;
+                        }
+                        context.read<EnrollmentsBloc>().add(
+                          EnrollmentsJoinRequested(real.id),
+                        );
+                      },
                 child: Text(
                   isLegacy
                       ? widget.organizerOwnPlan
@@ -584,6 +631,8 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                       ? 'Tu plan'
                       : real!.status != PlanStatus.published
                       ? _statusLabel(real.status)
+                      : !hasFutureStart
+                      ? 'Inscripciones cerradas'
                       : availability == null
                       ? 'Consultando cupos...'
                       : availability.isFull

@@ -148,6 +148,10 @@ void registerPlansDependencies(SupabaseClient client) {
   );
 
   locator.registerLazySingleton(
+    () => GetPlanByIdUseCase(locator<PlanRepository>()),
+  );
+
+  locator.registerLazySingleton(
     () => GetActivityTypesUseCase(locator<PlanRepository>()),
   );
 
@@ -182,6 +186,7 @@ void registerPlansDependencies(SupabaseClient client) {
 
   locator.registerFactory(
     () => PlansBloc(
+      getPlanById: locator<GetPlanByIdUseCase>(),
       getPublishedPlans: locator<GetPublishedPlansUseCase>(),
       getOrganizerPlans: locator<GetOrganizerPlansUseCase>(),
       getActivityTypes: locator<GetActivityTypesUseCase>(),

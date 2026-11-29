@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -22,6 +21,7 @@ void main() {
       final images = _FakePlanImageRepository();
 
       bloc = PlansBloc(
+        getPlanById: GetPlanByIdUseCase(repository),
         getPublishedPlans: GetPublishedPlansUseCase(repository),
         getOrganizerPlans: GetOrganizerPlansUseCase(repository),
         getActivityTypes: GetActivityTypesUseCase(repository),
@@ -45,10 +45,7 @@ void main() {
         home: BlocProvider.value(
           value: bloc,
           child: Scaffold(
-            body: OrganizerPanel(
-              onCreate: onCreate,
-              onMyPlans: onMyPlans,
-            ),
+            body: OrganizerPanel(onCreate: onCreate, onMyPlans: onMyPlans),
           ),
         ),
       );
@@ -58,10 +55,7 @@ void main() {
       'muestra un mensaje cuando el organizador no tiene planes publicados',
       (tester) async {
         await tester.pumpWidget(
-          createWidget(
-            onCreate: () {},
-            onMyPlans: () {},
-          ),
+          createWidget(onCreate: () {}, onMyPlans: () {}),
         );
 
         expect(
@@ -71,43 +65,33 @@ void main() {
       },
     );
 
-    testWidgets(
-      'ejecuta la acción para crear un plan',
-      (tester) async {
-        var createPressed = false;
+    testWidgets('ejecuta la acción para crear un plan', (tester) async {
+      var createPressed = false;
 
-        await tester.pumpWidget(
-          createWidget(
-            onCreate: () => createPressed = true,
-            onMyPlans: () {},
-          ),
-        );
+      await tester.pumpWidget(
+        createWidget(onCreate: () => createPressed = true, onMyPlans: () {}),
+      );
 
-        await tester.tap(find.text('Crear un plan nuevo'));
-        await tester.pump();
+      await tester.tap(find.text('Crear un plan nuevo'));
+      await tester.pump();
 
-        expect(createPressed, isTrue);
-      },
-    );
+      expect(createPressed, isTrue);
+    });
 
-    testWidgets(
-      'ejecuta la acción para gestionar todos los planes',
-      (tester) async {
-        var myPlansPressed = false;
+    testWidgets('ejecuta la acción para gestionar todos los planes', (
+      tester,
+    ) async {
+      var myPlansPressed = false;
 
-        await tester.pumpWidget(
-          createWidget(
-            onCreate: () {},
-            onMyPlans: () => myPlansPressed = true,
-          ),
-        );
+      await tester.pumpWidget(
+        createWidget(onCreate: () {}, onMyPlans: () => myPlansPressed = true),
+      );
 
-        await tester.tap(find.text('Gestionar todos mis planes'));
-        await tester.pump();
+      await tester.tap(find.text('Gestionar todos mis planes'));
+      await tester.pump();
 
-        expect(myPlansPressed, isTrue);
-      },
-    );
+      expect(myPlansPressed, isTrue);
+    });
   });
 }
 

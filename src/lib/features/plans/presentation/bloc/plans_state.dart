@@ -1,5 +1,20 @@
 part of 'plans_bloc.dart';
 
+class PlanDetailState {
+  const PlanDetailState.loading(this.id) : plan = null, error = null;
+  PlanDetailState.loaded(PlanEntity result)
+    : id = result.id,
+      plan = result,
+      error = null;
+  const PlanDetailState.failed(this.id, String reason)
+    : plan = null,
+      error = reason;
+
+  final String id;
+  final PlanEntity? plan;
+  final String? error;
+}
+
 class PlansState {
   const PlansState({
     this.loading = false,
@@ -7,6 +22,7 @@ class PlansState {
     this.published = const [],
     this.mine = const [],
     this.activities = const [],
+    this.detail,
     this.error,
     this.message,
   });
@@ -16,6 +32,7 @@ class PlansState {
   final List<PlanEntity> published;
   final List<PlanEntity> mine;
   final List<ActivityType> activities;
+  final PlanDetailState? detail;
   final String? error;
   final String? message;
 
@@ -25,6 +42,7 @@ class PlansState {
     List<PlanEntity>? published,
     List<PlanEntity>? mine,
     List<ActivityType>? activities,
+    PlanDetailState? detail,
     String? error,
     String? message,
   }) => PlansState(
@@ -33,6 +51,7 @@ class PlansState {
     published: published ?? this.published,
     mine: mine ?? this.mine,
     activities: activities ?? this.activities,
+    detail: detail ?? this.detail,
     error: error,
     message: message,
   );

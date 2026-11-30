@@ -9,22 +9,13 @@ import '../../../../shared/components/tag.dart';
 import '../../../../shared/painters/map_painter.dart';
 import '../../../../shared/theme/rumbo_colors.dart';
 import '../../../auth/presentation/bloc/auth/auth_bloc.dart';
-import '../../../safety/domain/entities/emergency_contact.dart';
-import '../../../safety/domain/repositories/emergency_contact_repository.dart';
+import '../../../safety/domain/entities/sos_alert.dart';
+import '../../../safety/presentation/bloc/sos_alert_bloc.dart';
 import '../../domain/entities/route_entity.dart';
 import '../../domain/entities/route_simulation_rate.dart';
 import '../bloc/routes_bloc.dart';
 
 enum _DeviationResult { safe, needHelp, timeout }
-
-enum RouteAlertKind { manual, deviation }
-
-typedef RouteSafetyHandler =
-    Future<void> Function(
-      BuildContext context,
-      String routeId,
-      RouteAlertKind kind,
-    );
 
 /// Pantalla de seguimiento y simulación de recorrido.
 class RouteSimulationScreen extends StatelessWidget {
@@ -36,7 +27,6 @@ class RouteSimulationScreen extends StatelessWidget {
     required this.place,
     required this.canStart,
     this.totalDistanceKm,
-    this.onSafetyRequested,
   });
 
   final String planId;
@@ -45,7 +35,6 @@ class RouteSimulationScreen extends StatelessWidget {
   final String place;
   final bool canStart;
   final double? totalDistanceKm;
-  final RouteSafetyHandler? onSafetyRequested;
 
   @override
   Widget build(BuildContext context) => BlocBuilder<AuthBloc, AuthState>(
@@ -72,13 +61,15 @@ class RouteSimulationScreen extends StatelessWidget {
               totalDistanceKm: totalDistanceKm,
             ),
           ),
-        child: _RouteSimulationView(
-          planId: planId,
-          title: title,
-          place: place,
-          canStart: allowed,
-          totalDistanceKm: totalDistanceKm,
-          onSafetyRequested: onSafetyRequested,
+        child: BlocProvider<SosAlertBloc>(
+          create: (_) => locator<SosAlertBloc>(),
+          child: _RouteSimulationView(
+            planId: planId,
+            title: title,
+            place: place,
+            canStart: allowed,
+            totalDistanceKm: totalDistanceKm,
+          ),
         ),
       );
     },
@@ -92,7 +83,6 @@ class _RouteSimulationView extends StatefulWidget {
     required this.place,
     required this.canStart,
     required this.totalDistanceKm,
-    required this.onSafetyRequested,
   });
 
   final String planId;
@@ -100,7 +90,6 @@ class _RouteSimulationView extends StatefulWidget {
   final String place;
   final bool canStart;
   final double? totalDistanceKm;
-  final RouteSafetyHandler? onSafetyRequested;
 
   @override
   State<_RouteSimulationView> createState() => _RouteSimulationViewState();
@@ -109,9 +98,16 @@ class _RouteSimulationView extends StatefulWidget {
 class _RouteSimulationViewState extends State<_RouteSimulationView> {
   bool _deviationAlert = true;
   bool _safetyBusy = false;
+  RouteEntity? _pendingAlertRoute;
 
   @override
-  Widget build(BuildContext context) => BlocBuilder<RoutesBloc, RoutesState>(
+  Widget build(BuildContext context) =>
+      BlocListener<SosAlertBloc, SosAlertState>(
+        listener: _onAlertState,
+        child: _buildRoute(),
+      );
+
+  Widget _buildRoute() => BlocBuilder<RoutesBloc, RoutesState>(
     builder: (context, state) {
       final route = state.route;
       final bloc = context.read<RoutesBloc>();
@@ -241,9 +237,7 @@ class _RouteSimulationViewState extends State<_RouteSimulationView> {
                         ? RumboColors.alerta
                         : Colors.grey,
                     foregroundColor: Colors.white,
-                    onPressed: canAlert
-                        ? () => _requestSafety(RouteAlertKind.manual)
-                        : null,
+                    onPressed: canAlert ? _confirmManualSos : null,
                     tooltip: 'Simular alerta SOS',
                     child: const Text(
                       'SOS',
@@ -407,9 +401,8 @@ class _RouteSimulationViewState extends State<_RouteSimulationView> {
 
             const Text(
               'Mapa ilustrativo y progreso simulado. '
-              'No utilizan GPS real. Las alertas SOS son '
-              'demostraciones locales y no se envían a '
-              'servicios de emergencia ni a terceros.',
+              'No utilizan GPS real. Las alertas se guardan como simuladas. '
+              'No se envían notificaciones a servicios de emergencia ni a terceros.',
               textAlign: TextAlign.center,
               style: TextStyle(color: RumboColors.musgo, fontSize: 11.5),
             ),
@@ -447,6 +440,8 @@ class _RouteSimulationViewState extends State<_RouteSimulationView> {
   }
 
   Future<void> _showDeviation() async {
+    final route = _beginSafety();
+    if (route == null) return;
     final result = await showDialog<_DeviationResult>(
       context: context,
       barrierDismissible: false,
@@ -455,225 +450,255 @@ class _RouteSimulationViewState extends State<_RouteSimulationView> {
 
     if (!mounted) return;
 
-    if (result == _DeviationResult.safe) {
+    if (result == _DeviationResult.needHelp ||
+        result == _DeviationResult.timeout) {
+      _registerAlert(
+        route,
+        result == _DeviationResult.needHelp
+            ? SosAlertTrigger.deviationHelp
+            : SosAlertTrigger.deviationTimeout,
+      );
+    } else {
+      _endSafety();
+      if (result != _DeviationResult.safe) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Alerta cancelada.')));
-    } else if (result == _DeviationResult.needHelp ||
-        result == _DeviationResult.timeout) {
-      await _requestSafety(RouteAlertKind.deviation);
     }
   }
 
-  /// Genera un reporte SOS local y simula su envío a los contactos registrados.
-  /// No envía mensajes reales ni registra alertas en el backend.
-  Future<void> _requestSafety(RouteAlertKind kind) async {
-    final route = context.read<RoutesBloc>().state.route;
+  Future<void> _confirmManualSos() async {
+    final route = _beginSafety();
+    if (route == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(Icons.sos, color: RumboColors.alerta, size: 40),
+        title: const Text('Simular alerta SOS'),
+        content: const Text(
+          '¿Confirmas que necesitas ayuda durante este recorrido? '
+          'La alerta se guardará como simulada. No se enviarán notificaciones reales.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              if (ModalRoute.of(dialogContext)?.isCurrent == true) {
+                Navigator.pop(dialogContext, false);
+              }
+            },
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: RumboColors.alerta),
+            onPressed: () {
+              if (ModalRoute.of(dialogContext)?.isCurrent == true) {
+                Navigator.pop(dialogContext, true);
+              }
+            },
+            child: const Text('Confirmar SOS'),
+          ),
+        ],
+      ),
+    );
 
-    if (route == null || !route.isInProgress || _safetyBusy) {
+    if (!mounted) return;
+
+    if (confirmed != true) {
+      _endSafety();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Simulación de alerta cancelada.')),
+      );
       return;
     }
+    _registerAlert(route, SosAlertTrigger.manualConfirmed);
+  }
 
+  RouteEntity? _beginSafety() {
+    if (_safetyBusy) return null;
+    final state = context.read<RoutesBloc>().state;
+    final route = state.route;
+    if (state.phase != RoutesPhase.ready ||
+        route == null ||
+        !route.isInProgress) {
+      return null;
+    }
     setState(() => _safetyBusy = true);
+    return route;
+  }
 
-    try {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          icon: Icon(
-            kind == RouteAlertKind.manual
-                ? Icons.sos
-                : Icons.warning_amber_rounded,
-            color: RumboColors.alerta,
-            size: 40,
-          ),
-          title: Text(
-            kind == RouteAlertKind.manual
-                ? 'Simular alerta SOS'
-                : 'Confirmar solicitud de ayuda',
-          ),
+  void _endSafety() {
+    if (!mounted) return;
+    _pendingAlertRoute = null;
+    setState(() => _safetyBusy = false);
+  }
+
+  void _registerAlert(RouteEntity origin, SosAlertTrigger trigger) {
+    final current = context.read<RoutesBloc>().state.route;
+    if (current == null || current.id != origin.id || !current.isInProgress) {
+      _endSafety();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('El recorrido original ya no está en curso.'),
+        ),
+      );
+      return;
+    }
+    _pendingAlertRoute = current;
+    context.read<SosAlertBloc>().add(SosAlertRequested(origin.id, trigger));
+  }
+
+  Future<void> _onAlertState(BuildContext context, SosAlertState state) async {
+    if (state is SosAlertFailure) {
+      _endSafety();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
           content: Text(
-            kind == RouteAlertKind.manual
-                ? '¿Confirmas que necesitas ayuda durante este recorrido? '
-                    'Se simulará el envío de una alerta a tus contactos '
-                    'de emergencia.'
-                : 'La cuenta regresiva terminó o solicitaste ayuda. '
-                    '¿Confirmas que necesitas ayuda? Se simulará el envío '
-                    'de una alerta a tus contactos de emergencia.',
+            'No se pudo confirmar el registro de la alerta simulada.',
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: RumboColors.alerta,
-              ),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Confirmar SOS'),
-            ),
-          ],
         ),
       );
-
-      if (!mounted) return;
-
-      if (confirmed != true) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Simulación de alerta cancelada.'),
-          ),
-        );
-        return;
-      }
-
-      // Recupera los contactos reales registrados por el usuario.
-      List<EmergencyContact> contacts;
-      String? contactsError;
-
+    } else if (state is SosAlertRegistered) {
+      final route = _pendingAlertRoute;
       try {
-        contacts = await locator<EmergencyContactRepository>().getContacts();
-      } catch (_) {
-        contacts = [];
-        contactsError = 'No fue posible consultar los contactos registrados.';
-      }
-
-      if (!mounted) return;
-
-      final now = DateTime.now();
-
-      final date =
-          '${now.day.toString().padLeft(2, '0')}/'
-          '${now.month.toString().padLeft(2, '0')}/'
-          '${now.year}';
-
-      final time =
-          '${now.hour.toString().padLeft(2, '0')}:'
-          '${now.minute.toString().padLeft(2, '0')}:'
-          '${now.second.toString().padLeft(2, '0')}';
-
-      final alertType = kind == RouteAlertKind.manual
-          ? 'SOS manual'
-          : 'Alerta por desvío';
-
-      final simulatedMessage =
-          'RUMBO: ${widget.title}. Se ha generado una alerta de ayuda '
-          'durante el recorrido. Ubicación de referencia: ${widget.place}. '
-          'Esta es una notificación de demostración.';
-
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          icon: const Icon(
-            Icons.mark_email_read_outlined,
-            color: Colors.green,
-            size: 42,
-          ),
-          title: const Text('Alerta SOS simulada'),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Se completó la simulación de envío de la alerta.',
-                  ),
-                  const SizedBox(height: 14),
-                  Text('Tipo: $alertType'),
-                  Text('Recorrido: ${widget.title}'),
-                  Text('Ubicación de referencia: ${widget.place}'),
-                  Text(
-                    'Distancia: ${route.distanceKm.toStringAsFixed(2)} km',
-                  ),
-                  Text(
-                    'Avance: ${route.progress.toStringAsFixed(2)}%',
-                  ),
-                  Text('Fecha: $date'),
-                  Text('Hora: $time'),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'CONTACTOS DE EMERGENCIA',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  if (contactsError != null)
-                    Text(contactsError)
-                  else if (contacts.isEmpty)
-                    const Text(
-                      'No tienes contactos de emergencia registrados. '
-                      'No hay destinatarios para simular el envío.',
-                    )
-                  else
-                    ...contacts.map(
-                      (contact) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              contact.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text('Teléfono: ${contact.phone}'),
-                            Text(
-                              'Parentesco: '
-                              '${contact.relationship?.isNotEmpty == true ? contact.relationship : 'No especificado'}',
-                            ),
-                            const Text(
-                              'Estado: envío simulado',
-                              style: TextStyle(
-                                color: Colors.green,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'MENSAJE DE NOTIFICACIÓN',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(simulatedMessage),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'SIMULACIÓN - NO ENVIADO REALMENTE',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: RumboColors.alerta,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'No se envió SMS, WhatsApp ni otra notificación. '
-                    'Los datos del contacto solo se muestran para '
-                    'representar cómo sería el envío desde RUMBO.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Entendido'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _safetyBusy = false);
+        if (route != null && route.id == state.alert.routeId) {
+          await _showAlertReport(route, state);
+        }
+      } finally {
+        _endSafety();
       }
     }
+  }
+
+  Future<void> _showAlertReport(
+    RouteEntity route,
+    SosAlertRegistered state,
+  ) async {
+    final contacts = state.contacts;
+    final now = state.alert.registeredAt.toLocal();
+
+    final date =
+        '${now.day.toString().padLeft(2, '0')}/'
+        '${now.month.toString().padLeft(2, '0')}/'
+        '${now.year}';
+
+    final time =
+        '${now.hour.toString().padLeft(2, '0')}:'
+        '${now.minute.toString().padLeft(2, '0')}:'
+        '${now.second.toString().padLeft(2, '0')}';
+
+    final alertType = state.alert.type == SosAlertType.manual
+        ? 'SOS manual'
+        : 'Alerta por desvío';
+
+    final simulatedMessage =
+        'RUMBO: ${widget.title}. Se ha generado una alerta de ayuda '
+        'durante el recorrido. Ubicación de referencia: ${widget.place}. '
+        'Esta es una notificación de demostración.';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(
+          Icons.mark_email_read_outlined,
+          color: Colors.green,
+          size: 42,
+        ),
+        title: const Text('Alerta SOS simulada'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'La alerta se guardó en RUMBO como simulada. El envío solo se representa en esta pantalla.',
+                ),
+                const SizedBox(height: 14),
+                Text('Tipo: $alertType'),
+                const Text('Estado de la alerta: simulada'),
+                Text('Recorrido: ${widget.title}'),
+                Text('Ubicación de referencia: ${widget.place}'),
+                Text('Distancia: ${route.distanceKm.toStringAsFixed(2)} km'),
+                Text('Avance: ${route.progress.toStringAsFixed(2)}%'),
+                Text('Fecha: $date'),
+                Text('Hora: $time'),
+                const SizedBox(height: 16),
+                const Text(
+                  'CONTACTOS DE EMERGENCIA',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                if (contacts == null)
+                  const Text(
+                    'No fue posible consultar los contactos registrados.',
+                  )
+                else if (contacts.isEmpty)
+                  const Text(
+                    'No tienes contactos de emergencia registrados. '
+                    'No hay destinatarios para simular el envío.',
+                  )
+                else
+                  ...contacts.map(
+                    (contact) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            contact.name,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          Text('Teléfono: ${contact.phone}'),
+                          Text(
+                            'Parentesco: '
+                            '${contact.relationship?.isNotEmpty == true ? contact.relationship : 'No especificado'}',
+                          ),
+                          const Text(
+                            'Estado: envío simulado',
+                            style: TextStyle(
+                              color: Colors.green,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                const Text(
+                  'MENSAJE DE NOTIFICACIÓN',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                Text(simulatedMessage),
+                const SizedBox(height: 14),
+                const Text(
+                  'SIMULACIÓN - NO ENVIADO REALMENTE',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: RumboColors.alerta,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'No se envió SMS, WhatsApp ni otra notificación. '
+                  'Los datos del contacto solo se muestran para '
+                  'representar cómo sería el envío desde RUMBO.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -728,18 +753,17 @@ class _DeviationCountdownDialogState extends State<_DeviationCountdownDialog> {
 
   int remainingSeconds = countdownSeconds;
   Timer? countdownTimer;
+  bool _resolved = false;
 
   @override
   void initState() {
     super.initState();
 
     countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!context.mounted) return;
+      if (!mounted || _resolved) return;
 
       if (remainingSeconds <= 1) {
-        timer.cancel();
-
-        Navigator.of(context).pop(_DeviationResult.timeout);
+        _resolve(_DeviationResult.timeout);
         return;
       }
 
@@ -747,6 +771,21 @@ class _DeviationCountdownDialogState extends State<_DeviationCountdownDialog> {
         remainingSeconds--;
       });
     });
+  }
+
+  void _resolve(_DeviationResult result) {
+    if (!mounted || _resolved) return;
+    _resolved = true;
+    countdownTimer?.cancel();
+    final dialogRoute = ModalRoute.of<_DeviationResult>(context);
+    final navigator = dialogRoute?.navigator;
+    if (dialogRoute == null || navigator == null) return;
+    if (dialogRoute.isCurrent) {
+      navigator.pop(result);
+    } else if (dialogRoute.isActive) {
+      // Si otra ruta cubre el diálogo, cerrar solo este diálogo.
+      navigator.removeRoute(dialogRoute, result);
+    }
   }
 
   @override
@@ -798,9 +837,8 @@ class _DeviationCountdownDialogState extends State<_DeviationCountdownDialog> {
             ),
             const SizedBox(height: 16),
             const Text(
-              'Si no respondes, se simulará una solicitud '
-              'de alerta por desvío. Después podrás confirmar '
-              'o cancelar el reporte.',
+              'Si no respondes, se guardará automáticamente una alerta '
+              'simulada por desvío. No se enviarán notificaciones reales.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12),
             ),
@@ -808,15 +846,11 @@ class _DeviationCountdownDialogState extends State<_DeviationCountdownDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: () {
-              Navigator.of(context).pop(_DeviationResult.needHelp);
-            },
+            onPressed: () => _resolve(_DeviationResult.needHelp),
             child: const Text('Necesito ayuda'),
           ),
           FilledButton(
-            onPressed: () {
-              Navigator.of(context).pop(_DeviationResult.safe);
-            },
+            onPressed: () => _resolve(_DeviationResult.safe),
             child: const Text('Estoy bien'),
           ),
         ],

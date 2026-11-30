@@ -49,6 +49,11 @@ import '../../features/safety/domain/usecases/create_emergency_contact.dart';
 import '../../features/safety/domain/usecases/update_emergency_contact.dart';
 import '../../features/safety/domain/usecases/delete_emergency_contact.dart';
 import '../../features/safety/presentation/bloc/emergency_contact_bloc.dart';
+import '../../features/safety/data/datasources/supabase_sos_alert_data_source.dart';
+import '../../features/safety/data/repositories/supabase_sos_alert_repository.dart';
+import '../../features/safety/domain/repositories/sos_alert_repository.dart';
+import '../../features/safety/domain/usecases/register_sos_alert.dart';
+import '../../features/safety/presentation/bloc/sos_alert_bloc.dart';
 
 /// Contenedor compartido de dependencias de RUMBO.
 final GetIt locator = GetIt.instance;
@@ -312,7 +317,7 @@ void registerRoutesDependencies(SupabaseClient client) {
   );
 }
 
-/// Registro independiente para Persona 3: contactos de emergencia.
+/// Dependencias de contactos de emergencia y alertas SOS simuladas.
 void registerSafetyDependencies(SupabaseClient client) {
   if (locator.isRegistered<EmergencyContactRepository>()) return;
 
@@ -356,6 +361,22 @@ void registerSafetyDependencies(SupabaseClient client) {
       createEmergencyContact: locator<CreateEmergencyContact>(),
       updateEmergencyContact: locator<UpdateEmergencyContact>(),
       deleteEmergencyContact: locator<DeleteEmergencyContact>(),
+    ),
+  );
+
+  locator.registerLazySingleton(
+    () => SupabaseSosAlertDataSource(locator<SupabaseClient>()),
+  );
+  locator.registerLazySingleton<SosAlertRepository>(
+    () => SupabaseSosAlertRepository(locator<SupabaseSosAlertDataSource>()),
+  );
+  locator.registerLazySingleton(
+    () => RegisterSosAlert(locator<SosAlertRepository>()),
+  );
+  locator.registerFactory(
+    () => SosAlertBloc(
+      registerAlert: locator<RegisterSosAlert>(),
+      getContacts: locator<GetEmergencyContacts>(),
     ),
   );
 }

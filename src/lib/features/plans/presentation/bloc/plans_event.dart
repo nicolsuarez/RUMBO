@@ -4,6 +4,11 @@ sealed class PlansEvent {
   const PlansEvent();
 }
 
+final class PlansDetailRequested extends PlansEvent {
+  const PlansDetailRequested(this.id);
+  final String id;
+}
+
 final class PlansLoadRequested extends PlansEvent {
   const PlansLoadRequested({this.organizerId});
   final String? organizerId;

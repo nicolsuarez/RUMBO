@@ -36,14 +36,34 @@ begin
   begin perform public.actualizar_recorrido(r.id_recorrido,'avanzar',50);
   exception when raise_exception then blocked := true; end;
   if not blocked then raise exception 'FAIL avance pausado'; end if;
+  a := public.registrar_alerta_sos(r.id_recorrido,'desvio',false);
+  if a.id_alerta is null or a.id_recorrido is distinct from r.id_recorrido or a.fecha_hora is null
+    or a.tipo is distinct from 'desvio' or a.estado is distinct from 'simulada'
+    or a.latitud is not null or a.longitud is not null then raise exception 'FAIL alerta automática'; end if;
+  if not exists(select 1 from public.alerta_sos where id_alerta=a.id_alerta) then raise exception 'FAIL alerta no persistida o no visible para su titular'; end if;
   a := public.registrar_alerta_sos(r.id_recorrido,'desvio',true);
-  if a.tipo <> 'desvio' or a.estado <> 'simulada' or a.latitud is not null then raise exception 'FAIL alerta'; end if;
+  if a.tipo is distinct from 'desvio' then raise exception 'FAIL desvío solicitado'; end if;
   blocked := false;
   begin perform public.registrar_alerta_sos(r.id_recorrido,'manual',false);
   exception when raise_exception then blocked := true; end;
   if not blocked then raise exception 'FAIL alerta sin confirmación'; end if;
+  blocked := false;
+  begin perform public.registrar_alerta_sos(r.id_recorrido,'manual',null);
+  exception when raise_exception then blocked := true; end;
+  if not blocked then raise exception 'FAIL alerta con confirmación nula'; end if;
+  blocked := false;
+  begin perform public.registrar_alerta_sos(r.id_recorrido,'invalido',true);
+  exception when raise_exception then blocked := true; end;
+  if not blocked then raise exception 'FAIL tipo de alerta inválido'; end if;
+  blocked := false;
+  begin insert into public.alerta_sos(id_recorrido,tipo) values(r.id_recorrido,'manual');
+  exception when insufficient_privilege then blocked := true; end;
+  if not blocked then raise exception 'FAIL inserción directa de alerta'; end if;
   r := public.actualizar_recorrido(r.id_recorrido,'reanudar');
   if r.estado <> 'activo' or r.porcentaje_avance <> 40 then raise exception 'FAIL reanudar'; end if;
+  a := public.registrar_alerta_sos(r.id_recorrido,'manual',true);
+  if a.tipo is distinct from 'manual' or a.estado is distinct from 'simulada'
+    or a.latitud is not null or a.longitud is not null then raise exception 'FAIL SOS manual'; end if;
   blocked := false;
   begin update public.recorrido set porcentaje_avance=99 where id_recorrido=r.id_recorrido;
   exception when insufficient_privilege then blocked := true; end;
@@ -77,7 +97,7 @@ declare blocked boolean;
 begin
   if exists(select 1 from public.recorrido) or exists(select 1 from public.alerta_sos) or exists(select 1 from public.contacto_emergencia) or exists(select 1 from public.mensaje) then raise exception 'FAIL RLS ajeno'; end if;
   blocked := false;
-  begin perform public.registrar_alerta_sos(current_setting('rumbo.test.route')::uuid,'manual',true);
+  begin perform public.registrar_alerta_sos(current_setting('rumbo.test.route')::uuid,'desvio',false);
   exception when raise_exception then blocked := true; end;
   if not blocked then raise exception 'FAIL SOS ajeno'; end if;
   blocked := false;
@@ -120,6 +140,10 @@ begin
   exception when raise_exception then blocked := true; end;
   if not blocked then raise exception 'FAIL SOS finalizado'; end if;
   blocked := false;
+  begin perform public.registrar_alerta_sos(r.id_recorrido,'desvio',false);
+  exception when raise_exception then blocked := true; end;
+  if not blocked then raise exception 'FAIL desvío en recorrido finalizado'; end if;
+  blocked := false;
   begin perform public.actualizar_recorrido(r.id_recorrido,'reanudar');
   exception when raise_exception then blocked := true; end;
   if not blocked then raise exception 'FAIL reabrir finalizado'; end if;
@@ -129,5 +153,12 @@ begin
   if exists(select 1 from public.contacto_emergencia) then raise exception 'FAIL eliminar contacto'; end if;
 end $$;
 reset role;
+do $$
+begin
+  if has_function_privilege('anon', 'public.registrar_alerta_sos(uuid,text,boolean)', 'EXECUTE')
+    or has_function_privilege('service_role', 'public.registrar_alerta_sos(uuid,text,boolean)', 'EXECUTE') then
+    raise exception 'FAIL permisos de ejecución SOS';
+  end if;
+end $$;
 select 'OK: pruebas funcionales y de permisos completadas' as resultado;
 rollback;

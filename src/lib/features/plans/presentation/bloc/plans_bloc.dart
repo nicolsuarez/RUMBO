@@ -11,6 +11,7 @@ part 'plans_state.dart';
 
 class PlansBloc extends Bloc<PlansEvent, PlansState> {
   PlansBloc({
+    required this.getPlanById,
     required this.getPublishedPlans,
     required this.getOrganizerPlans,
     required this.getActivityTypes,
@@ -21,6 +22,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
     required this.deleteDraft,
   }) : super(const PlansState()) {
     on<PlansLoadRequested>(_load);
+    on<PlansDetailRequested>((event, emit) => _loadDetail(event.id, emit));
     on<PlansRefreshRequested>((event, emit) async {
       emit(state.copyWith(loading: true, error: null, message: null));
       try {
@@ -40,6 +42,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
   }
 
   final GetPublishedPlansUseCase getPublishedPlans;
+  final GetPlanByIdUseCase getPlanById;
   final GetOrganizerPlansUseCase getOrganizerPlans;
   final GetActivityTypesUseCase getActivityTypes;
   final CreatePlanUseCase createPlan;
@@ -48,6 +51,38 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
   final FinishPlanUseCase finishPlan;
   final DeleteDraftUseCase deleteDraft;
   String? _organizerId;
+
+  Future<void> _loadDetail(String id, Emitter<PlansState> emit) async {
+    void setDetail(PlanDetailState detail) => emit(
+      state.copyWith(
+        detail: detail,
+        error: state.error,
+        message: state.message,
+      ),
+    );
+
+    // Cada lectura tiene su propia identidad, incluso dos del mismo UUID.
+    // Otra lectura o un reset de sesión invalidan el resultado pendiente.
+    final pending = PlanDetailState.loading(id);
+    setDetail(pending);
+    try {
+      final plan = await getPlanById(id);
+      if (identical(state.detail, pending)) {
+        setDetail(PlanDetailState.loaded(plan));
+      }
+    } catch (e) {
+      if (identical(state.detail, pending)) {
+        setDetail(PlanDetailState.failed(id, e.toString()));
+      }
+    }
+  }
+
+  Future<void> _reloadDetailIfSelected(
+    String id,
+    Emitter<PlansState> emit,
+  ) async {
+    if (state.detail?.id == id) await _loadDetail(id, emit);
+  }
 
   Future<void> _load(PlansLoadRequested event, Emitter<PlansState> emit) async {
     _organizerId = event.organizerId;
@@ -95,6 +130,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
           newImage: event.image,
           removeImage: event.removeImage,
         );
+        await _reloadDetailIfSelected(event.id!, emit);
       }
       await _refresh(
         emit,
@@ -111,6 +147,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
   ) async {
     await _action(emit, () async {
       await cancelPlan(event.id);
+      await _reloadDetailIfSelected(event.id, emit);
     }, 'Plan cancelado');
   }
 
@@ -120,6 +157,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
   ) async {
     await _action(emit, () async {
       await finishPlan(event.id);
+      await _reloadDetailIfSelected(event.id, emit);
     }, 'Plan finalizado');
   }
 

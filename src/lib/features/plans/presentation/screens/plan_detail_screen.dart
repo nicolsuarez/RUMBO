@@ -172,6 +172,8 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
     EnrollmentsState? enrollments,
   }) {
     final title = real?.title ?? legacy!.titulo;
+    final organizerName = real?.organizerName;
+    final hasOrganizerName = organizerName != null && organizerName.isNotEmpty;
     final cancelled = real?.status == PlanStatus.cancelled;
     final place = real?.place ?? legacy!.lugar;
     final description = real?.description ?? legacy!.descripcion;
@@ -272,20 +274,30 @@ class _PlanDetailScreenState extends State<PlanDetailScreen> {
                   ],
                   const SizedBox(height: 16),
                   if (real != null)
-                    const Card(
+                    Card(
                       child: ListTile(
                         leading: CircleAvatar(
                           backgroundColor: RumboColors.monte2,
-                          child: Icon(
-                            Icons.person_outline,
-                            color: Colors.white,
-                          ),
+                          child: hasOrganizerName
+                              ? Text(
+                                  initials(organizerName),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.person_outline,
+                                  color: Colors.white,
+                                ),
                         ),
-                        title: Text('Organizador del plan'),
-                        subtitle: Text(
-                          'El perfil público estará disponible al integrar Profile.',
+                        title: Text(
+                          hasOrganizerName
+                              ? organizerName
+                              : 'Nombre no disponible',
                         ),
-                        trailing: Tag('Organiza'),
+                        subtitle: const Text('Organizador del plan'),
+                        trailing: const Tag('Organiza'),
                       ),
                     )
                   else

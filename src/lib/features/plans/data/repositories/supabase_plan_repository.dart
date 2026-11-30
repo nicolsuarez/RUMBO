@@ -11,7 +11,7 @@ class SupabasePlanRepository implements PlanRepository {
   final SupabasePlanDataSource source;
   final PlanImageRepository images;
 
-  PlanEntity _fromJson(Map<String, dynamic> row) {
+  PlanEntity _fromJson(Map<String, dynamic> row, {String? organizerName}) {
     final imagePath = row['imagen'] as String?;
     String? url;
     if (imagePath != null && imagePath.isNotEmpty) {
@@ -20,7 +20,7 @@ class SupabasePlanRepository implements PlanRepository {
           ? imagePath
           : images.publicUrl(imagePath);
     }
-    return PlanModel.fromJson(row, imageUrl: url);
+    return PlanModel.fromJson(row, imageUrl: url, organizerName: organizerName);
   }
 
   @override
@@ -32,8 +32,17 @@ class SupabasePlanRepository implements PlanRepository {
       (await source.organizerPlans(organizerId)).map(_fromJson).toList();
 
   @override
-  Future<PlanEntity> getPlanById(String planId) async =>
-      _fromJson(await source.planById(planId));
+  Future<PlanEntity> getPlanById(String planId) async {
+    final row = await source.planById(planId);
+    String? name;
+    try {
+      name = await source.organizerNameForPlan(planId);
+    } on Exception {
+      // Falló solo la proyección opcional. La fila anterior ya pasó la RLS de plan.
+      // No sustituir el nombre por el usuario de sesión ni por un valor en caché.
+    }
+    return _fromJson(row, organizerName: name);
+  }
 
   @override
   Future<List<ActivityType>> getActivityTypes() async =>

@@ -3,6 +3,7 @@ class PlanEntity {
   const PlanEntity({
     required this.id,
     required this.organizerId,
+    this.organizerName,
     required this.title,
     required this.description,
     required this.place,
@@ -25,6 +26,9 @@ class PlanEntity {
 
   final String id;
   final String organizerId;
+
+  /// Proyección de solo lectura del detalle; no se solicita en los listados.
+  final String? organizerName;
   final String title;
   final String description;
   final String place;

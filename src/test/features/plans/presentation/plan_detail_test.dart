@@ -32,11 +32,14 @@ const b = '93100000-0000-4000-8000-000000000002';
 PlanEntity plan(
   String id, {
   String title = 'Detalle actual',
+  String organizerId = 'owner',
+  String? organizerName,
   PlanStatus status = PlanStatus.published,
   bool future = false,
 }) => PlanEntity(
   id: id,
-  organizerId: 'owner',
+  organizerId: organizerId,
+  organizerName: organizerName,
   title: title,
   description: 'Descripción',
   place: 'Cali',
@@ -202,6 +205,44 @@ void main() {
       BlocProvider<EnrollmentsBloc>.value(value: enrollments),
     ],
     child: MaterialApp(home: child),
+  );
+
+  testWidgets(
+    'el nombre del organizador sigue al UUID y no se reutiliza si falta',
+    (tester) async {
+      init();
+      final enrollments = _Enrollments();
+      repo.rows[a] = plan(a, organizerName: 'Ana Organiza');
+      final next = repo.pending[b] = Completer<PlanEntity>();
+
+      Future<void> open(String planId) => tester.pumpWidget(
+        screen(PlanDetailScreen.byId(planId: planId), enrollments),
+      );
+
+      await open(a);
+      await tester.pumpAndSettle();
+      expect(find.text('Ana Organiza'), findsOneWidget);
+      expect(find.text('AO'), findsOneWidget);
+
+      await open(b);
+      await tester.pump();
+      expect(find.text('Ana Organiza'), findsNothing);
+      next.complete(
+        plan(b, organizerId: 'owner-b', organizerName: 'Bruno Ríos'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Bruno Ríos'), findsOneWidget);
+      expect(find.text('BR'), findsOneWidget);
+      expect(find.text('Organizador del plan'), findsOneWidget);
+      expect(find.text('Ana Organiza'), findsNothing);
+
+      repo.rows[a] = plan(a);
+      await open(a);
+      await tester.pumpAndSettle();
+      expect(find.text('Nombre no disponible'), findsOneWidget);
+      expect(find.text('Ana Organiza'), findsNothing);
+      expect(find.text('Bruno Ríos'), findsNothing);
+    },
   );
 
   Future<void> verifyChat(

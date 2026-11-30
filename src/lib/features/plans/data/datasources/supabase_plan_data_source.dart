@@ -30,6 +30,11 @@ class SupabasePlanDataSource {
   Future<Map<String, dynamic>> planById(String id) =>
       client.from('plan').select().eq('id_plan', id).single();
 
+  Future<String?> organizerNameForPlan(String planId) => client.rpc<String?>(
+    'consultar_nombre_organizador_plan',
+    params: {'p_plan_id': planId},
+  );
+
   Future<List<Map<String, dynamic>>> activities() => client
       .from('tipo_actividad')
       .select('id_tipo_actividad,nombre')
